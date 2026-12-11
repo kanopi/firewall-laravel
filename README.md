@@ -210,8 +210,18 @@ clearing `challenge.path` removes the route rather than binding `POST /`.
 The pass cookie has to come back, too. **On Pantheon, its name must start with
 `STYXKEY_`**, because Pantheon's edge strips every other cookie. With the
 default `fw_challenge_pass`, a visitor solves the challenge, never presents the
-pass, and is challenged again forever. Set
-`FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass`. `challenge.notice`
+pass, and is challenged again forever. Add the `challenge-pantheon` preset
+(kanopi/firewall 2.39), which sets the cookie to `STYXKEY_fw_challenge_pass`
+and the provider to `altcha`:
+
+```php
+'presets' => ['storage-pantheon', 'challenge-pantheon'],
+```
+
+`FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass` still works, and a value
+set there, or in `config/firewall.php`, wins over the preset. Left unset, the
+preset's name is the one this package sets on the response and keeps out of
+`EncryptCookies`. `challenge.notice`
 (kanopi/firewall 2.35) puts a line of plain text above the challenge form, such
 as a contact address, for a visitor stuck in a loop like this. It is shown on
 the HTML page and returned as `challenge.notices` to JSON clients.
@@ -270,6 +280,21 @@ looks exactly like a firewall that is working.
 genuinely easier to express that way — a long `configs:` include tree, or a file
 written by `firewall:rule`.
 
+**A list in `config/firewall.php` replaces the same list from a preset or a
+`configs` file.** Since kanopi/firewall 2.38, a later config input's list
+replaces an earlier one instead of being appended to it, and this file's array
+is the last input. So `global.trusted_proxies` or `global.lockdown_allow` set
+here is the whole list, not an addition to the YAML's; put each list in one
+place. Root `plugins` still append, so a preset's rules and yours both run, and
+so do log handlers (see [Logging](#logging)).
+
+`challenge.provider` and `challenge.cookie_name` are `null` unless
+`FIREWALL_CHALLENGE_PROVIDER` or `FIREWALL_CHALLENGE_COOKIE` is set, so a preset
+or a `configs` file can choose them. With nothing choosing, the library's
+defaults apply: `math` and `fw_challenge_pass`. **Prefer `altcha` to `math`.**
+Math prints its question in the page, so a script that reads the page passes
+it, and `firewall:check --lint` warns on every rule math answers (2.39).
+
 **Leave `global.path_source` at its default.** kanopi/firewall 2.34 added
 `path_source: script_name` for sites where the web server runs PHP files other
 than the front controller: WordPress's `wp-login.php`, `xmlrpc.php` and
@@ -292,6 +317,15 @@ file with its own rotation policy and its own place to forget to ship:
     'channel' => env('FIREWALL_LOG_CHANNEL', config('logging.default')),
 ],
 ```
+
+`handlers` takes library-format handler definitions, used alongside the
+channel's. Both add to any `logger:` handlers a preset or a `configs` file
+declares, such as a `DatabaseHandler` audit log, rather than replacing them.
+
+Since kanopi/firewall 2.39 an enforced challenge logs at `warning`, as a block
+does, so every served challenge reaches a borrowed channel's handlers. If that
+channel alerts (Slack, email, an error tracker), raise its level or log the
+firewall to a channel of its own.
 
 Firewall records arrive on your existing channel under the Monolog channel name
 `firewall`, so they stay filterable. `LoggingFactory::create()` accepts a
@@ -341,6 +375,34 @@ The shipped view is self-contained with no layout and no asset references: a
 blocked request should not be executing application code or fetching from the
 application it was just refused access to.
 
+### The library's own block page
+
+kanopi/firewall 2.37 can build the refusal itself, and then the view is not
+used. The body the library builds is sent as it is:
+
+```php
+'global' => [
+    // An HTML page instead of a line of text: TRUE, or a map of lang, title,
+    // heading, message, styles, stylesheet and template.
+    'block_page' => ['heading' => 'Access denied'],
+    'lockdown_page' => ['heading' => 'Back soon'],
+    // A client whose first Accept preference is JSON gets
+    // {"error":"blocked","status":403,"request_id":"…"}.
+    'banning_json' => true,
+],
+```
+
+A page is sent with the library's `Content-Security-Policy`, which refuses
+script, and `X-Content-Type-Options: nosniff`; a JSON body with `nosniff`. Both
+keep the no-cache headers, and a lockdown keeps `Retry-After`. A rule's
+`metadata.block_page` is merged over the global page. The library escapes every
+placeholder it substitutes, so the page needs no escaping here.
+
+Pick one per site. The Blade view suits a page that should look like the rest
+of the application; `block_page` suits a site that already brands its
+challenge page with `challenge.page`, since the two share a stylesheet and the
+`--fw-*` colour properties.
+
 `firewall::challenge` is a wrapper, and almost nothing about it is yours to
 change. `$body` comes from `ChallengeRequiredException::renderInterstitial()`,
 which since 2.26 carries the provider the matched rule asked for and the render
@@ -350,14 +412,33 @@ context the firewall itself would have used — including the signed
 one. It is a complete HTML document, and it carries the parts that make the
 challenge solvable — the form, the signed
 per-challenge state, the redirect target, the TTL, the JavaScript that stashes
-the token. The default view emits it and nothing else. To brand an interstitial,
-replace the *provider* instead: implement `ChallengeProviderInterface` and name
-your class in `firewall.challenge.provider`. That is the supported extension
-point, and it keeps the form fields and the verification in one place where they
-cannot drift apart.
+the token. The default view emits it and nothing else.
+
+To brand an interstitial, set `challenge.page` (kanopi/firewall 2.37). It takes
+the page's `lang`, `title`, `heading`, `intro`, `button`, `error_message`,
+`styles` and `stylesheet`; text is escaped, and CSS is added after the built-in
+rules, so one line of `--fw-*` custom properties recolours it:
+
+```php
+'challenge' => [
+    // ...
+    'page' => [
+        'lang' => 'fr',
+        'heading' => 'Vérification rapide',
+        'button' => 'Continuer',
+        'styles' => ':root { --fw-accent: #0b8f5a; --fw-accent-hover: #087448; }',
+    ],
+],
+```
+
+For more than that, replace the *provider*: implement
+`ChallengeProviderInterface` and name your class in
+`firewall.challenge.provider`. That is the supported extension point for the
+challenge itself, and it keeps the form fields and the verification in one place
+where they cannot drift apart.
 
 API clients are content-negotiated. A blocked JSON request gets the status and
-the message; a challenged one gets `403` with the submission path and header
+the message (or the library's own body, with `banning_json`); a challenged one gets `403` with the submission path and header
 name, because there is no browser to solve an interstitial in and rendering HTML
 into a JSON client's body would just be an unreadable 200.
 
@@ -929,6 +1010,11 @@ with `composer test:matrix`, which is what produced the table.
 Exact versions at 1.3.0: `laravel/framework` v12.69.3 and v13.34.0,
 `kanopi/firewall` 2.36.0, PHP 8.2.32 / 8.3.32 / 8.4.23 / 8.5.8 (the official
 `php:<version>-cli` images).
+
+1.4.0 requires `kanopi/firewall` ^2.39, whose PHP and Symfony ranges are the
+same as 2.36's, so the supported cells are unchanged. Its 393 unit and feature
+tests pass on PHP 8.4.24 with `laravel/framework` v13.31.0 and
+`kanopi/firewall` 2.39.0; the matrix above has not been re-run for it yet.
 
 ### Why not Laravel 10 or 11
 

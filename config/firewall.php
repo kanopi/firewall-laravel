@@ -189,8 +189,12 @@ return [
     |
     | Available: wordpress, drupal, drupal-admin, malicious-requests,
     | malicious-urls, rate-limiting, search-bots, ai-crawlers,
-    | ai-crawlers-challenge, ai-answer-engines, logging-pantheon,
-    | storage-pantheon.
+    | ai-crawlers-challenge, ai-answer-engines, headless-browsers, honeypot,
+    | storage-pantheon, challenge-pantheon.
+    |
+    | `logging-pantheon` is retired (kanopi/firewall 2.39): it still loads, but
+    | configures nothing and warns on every load. Remove it, and log to the
+    | database with `DatabaseHandler` instead.
     |
     */
 
@@ -495,7 +499,12 @@ return [
     | from the challenge provider, which owns the form, the nonce and the
     | JavaScript that carries the token back. The view receives it as `$body`
     | and can decorate around it, but must echo it unescaped for the challenge
-    | to be solvable.
+    | to be solvable. To change its wording or colours, `challenge.page` is
+    | simpler than a view.
+    |
+    | `block` is not used when `global.block_page`, `global.lockdown_page` or
+    | `global.banning_json` gives the library's own body: that is sent as it
+    | is.
     |
     */
 
