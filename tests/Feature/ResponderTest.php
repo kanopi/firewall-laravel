@@ -19,6 +19,7 @@ use Kanopi\Firewall\Exception\ChallengeSolvedException;
 use Kanopi\Firewall\Exception\FirewallBlockedException;
 use Kanopi\Firewall\Laravel\Http\FirewallResponder;
 use Kanopi\Firewall\Laravel\Tests\TestCase;
+use Kanopi\Firewall\Page\BlockPage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -105,6 +106,128 @@ final class ResponderTest extends TestCase
 
         $this->assertStringNotContainsString('<script>alert(1)</script>', $body);
         $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $body);
+    }
+
+    /**
+     * `global.block_page` (2.37) is served as the page the library built (#48).
+     *
+     * It was escaped into `block.blade.php`, so the visitor saw the page's
+     * HTML source.
+     */
+    #[Test]
+    public function a_configured_block_page_is_served_as_it_is(): void
+    {
+        $this->blockWithAPage(['firewall.global.block_page' => ['heading' => 'Not this time']]);
+
+        $response = $this->get('/blocked')->assertStatus(400);
+        $body = (string) $response->getContent();
+
+        $this->assertStringStartsWith('<!DOCTYPE html>', ltrim($body));
+        $this->assertStringContainsString('Not this time', $body);
+        $this->assertStringNotContainsString('&lt;!DOCTYPE', $body);
+        $this->assertStringNotContainsString('&mdash; Request blocked', $body, 'The Blade view should not wrap the page.');
+        $this->assertStringStartsWith('text/html', (string) $response->headers->get('Content-Type'));
+        $this->assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertNotCacheable($response->baseResponse);
+    }
+
+    /**
+     * A JSON client gets the page too, unless `banning_json` is on.
+     *
+     * The library chose the body, and it chose HTML: wrapping it in
+     * `{"message": …}` would hand an API client a document in a string.
+     */
+    #[Test]
+    public function a_block_page_is_not_wrapped_for_a_json_client(): void
+    {
+        $this->blockWithAPage(['firewall.global.block_page' => true]);
+
+        $response = $this->getJson('/blocked')->assertStatus(400);
+
+        $this->assertStringStartsWith('text/html', (string) $response->headers->get('Content-Type'));
+        $this->assertStringNotContainsString('"message"', (string) $response->getContent());
+    }
+
+    /**
+     * `global.banning_json` (2.37) is sent as the library wrote it, not encoded twice (#48).
+     */
+    #[Test]
+    public function a_banning_json_body_is_not_encoded_twice(): void
+    {
+        $this->blockWithAPage(['firewall.global.banning_json' => true]);
+
+        $response = $this->getJson('/blocked')->assertStatus(400);
+
+        $this->assertStringStartsWith('application/json', (string) $response->headers->get('Content-Type'));
+        $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        $this->assertNull($response->headers->get('Content-Security-Policy'));
+        $this->assertNotCacheable($response->baseResponse);
+        $response->assertJson(['error' => 'blocked', 'status' => 400]);
+        $response->assertJsonMissingPath('message');
+    }
+
+    /**
+     * A browser still gets the view when only `banning_json` is on.
+     */
+    #[Test]
+    public function banning_json_leaves_a_browser_on_the_view(): void
+    {
+        $this->blockWithAPage(['firewall.global.banning_json' => true]);
+
+        $this->get('/blocked')->assertStatus(400)->assertSee('&mdash; Request blocked', false);
+    }
+
+    /**
+     * `global.lockdown_page` (2.37) is served as it is, and keeps its `Retry-After`.
+     */
+    #[Test]
+    public function a_lockdown_page_is_served_as_it_is(): void
+    {
+        config([
+            'firewall.global.mode' => 'lockdown',
+            'firewall.global.lockdown_page' => ['heading' => 'Back soon'],
+        ]);
+
+        $response = $this->get('/blocked')->assertStatus(503);
+        $body = (string) $response->getContent();
+
+        $this->assertStringContainsString('Back soon', $body);
+        $this->assertStringNotContainsString('&lt;', $body);
+        $this->assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        $this->assertNotNull($response->headers->get('Retry-After'));
+    }
+
+    /**
+     * The body is decided by the exception's content type, whoever raised it.
+     */
+    #[Test]
+    public function the_exceptions_content_type_decides_the_body(): void
+    {
+        $html = '<!DOCTYPE html><html><body><h1>Refused</h1></body></html>';
+        $page = $this->responder()->block(
+            Request::create('/'),
+            new FirewallBlockedException($html, 403, null, 'text/html; charset=utf-8')
+        );
+
+        $this->assertSame($html, $page->getContent());
+        $this->assertSame('text/html; charset=utf-8', $page->headers->get('Content-Type'));
+
+        $json = '{"error":"blocked","status":429,"request_id":""}';
+        $body = $this->responder()->block(
+            Request::create('/'),
+            new FirewallBlockedException($json, 429, null, 'application/json; charset=utf-8')
+        );
+
+        $this->assertSame(429, $body->getStatusCode());
+        $this->assertSame($json, $body->getContent());
+
+        $text = $this->responder()->block(
+            Request::create('/'),
+            new FirewallBlockedException('<b>plain</b>', 403)
+        );
+
+        $this->assertStringContainsString('&lt;b&gt;plain&lt;/b&gt;', (string) $text->getContent());
     }
 
     /**
@@ -471,6 +594,23 @@ final class ResponderTest extends TestCase
     {
         return (new TokenManager('long-enough-secret-for-hmac-signing-here', 'math', 'math'))
             ->mint(Request::create('/gated'), $ttl, 'math');
+    }
+
+    /**
+     * One rule refusing /blocked, plus the given settings.
+     *
+     * @param array<string, mixed> $settings
+     */
+    private function blockWithAPage(array $settings): void
+    {
+        config($settings + [
+            'firewall.plugins' => [[
+                'plugin' => \Kanopi\Firewall\Plugins\Url::class,
+                'response' => 'block',
+                'name' => 'page',
+                'config' => ['path:/blocked'],
+            ]],
+        ]);
     }
 
     private function configureChallenge(): void
