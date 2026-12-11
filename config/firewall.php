@@ -156,7 +156,24 @@ return [
         /*
          * Everything else the library's `global:` block accepts —
          * `status_code`, `banning_message`, `multiple_offenses`, `sources`,
-         * `stale_source_error_after` — can be added here verbatim.
+         * `stale_source_error_after` — can be added here verbatim. So can:
+         *
+         *  - `block_page` and `lockdown_page` (2.37): TRUE, or a map of
+         *    `lang`, `title`, `heading`, `message`, `styles`, `stylesheet`
+         *    and `template`, to refuse with an HTML page instead of a line
+         *    of text. The library builds the page and it is sent as it is,
+         *    not through the `block` view below.
+         *  - `banning_json` (2.37): TRUE answers a client whose first
+         *    `Accept` preference is JSON with the library's JSON body.
+         *  - `reverse_dns` (2.38): a DNS-over-HTTPS provider for crawler
+         *    verification, so a slow resolver cannot hold a worker for
+         *    seconds. Needs `ext-curl`, and naming a provider sends visitors'
+         *    reverse-DNS names to it: read the library's docs first.
+         *
+         * A list set here, such as `trusted_proxies` or `lockdown_allow`,
+         * REPLACES the same list from a preset or a `configs` file
+         * (kanopi/firewall 2.38). It used to be appended. Put the whole list
+         * in one place; `[]` here clears it.
          */
     ],
 
@@ -358,8 +375,13 @@ return [
     | channel name `firewall`, so they stay filterable.
     |
     | Set `channel` to NULL to opt out, and add library-format handler
-    | definitions under `handlers` instead. `handlers` is appended either way,
-    | so a channel plus one extra handler is a valid combination.
+    | definitions under `handlers` instead. `handlers` is used either way, so a
+    | channel plus one extra handler is a valid combination.
+    |
+    | Both add to any `logger:` handlers a preset or a `configs` file declares,
+    | such as a `DatabaseHandler` audit log; neither replaces them. That takes
+    | care on kanopi/firewall 2.38+, where a later list replaces an earlier
+    | one, so these are sent as named entries rather than as a list.
     |
     */
 

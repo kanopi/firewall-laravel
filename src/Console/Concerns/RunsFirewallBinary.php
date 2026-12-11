@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace Kanopi\Firewall\Laravel\Console\Concerns;
 
+use Kanopi\Firewall\Laravel\Config\ConfigTranslator;
 use Kanopi\Firewall\Laravel\Exceptions\IntegrationException;
 use Kanopi\Firewall\Laravel\FirewallFactory;
 use Kanopi\Firewall\Laravel\Support\PackagePaths;
@@ -405,14 +406,19 @@ trait RunsFirewallBinary
      * logging through a borrowed Laravel channel has no `DatabaseHandler` to
      * prune, and log-prune will correctly report that there is nothing to do.
      *
-     * @return array<int, array<string, mixed>>
+     * Keyed, as the runtime configuration's are (#50): the dumped file
+     * includes the presets and `configs` files, and since kanopi/firewall
+     * 2.38 an included list replaces the including file's, so a list here
+     * and a `logger:` list in an include would leave only one of them.
+     *
+     * @return array<string, array<string, mixed>>
      */
     private function dumpableLogHandlers(): array
     {
-        return array_values(array_filter(
+        return ConfigTranslator::keyedHandlers(array_values(array_filter(
             $this->settings()->listOfSections('firewall.logger.handlers'),
             static fn (array $handler): bool => is_string($handler['class'] ?? null)
-        ));
+        )));
     }
 
     /**
