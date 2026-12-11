@@ -1012,7 +1012,7 @@ Exact versions at 1.3.0: `laravel/framework` v12.69.3 and v13.34.0,
 `php:<version>-cli` images).
 
 1.4.0 requires `kanopi/firewall` ^2.39, whose PHP and Symfony ranges are the
-same as 2.36's, so the supported cells are unchanged. Its 393 unit and feature
+same as 2.36's, so the supported cells are unchanged. Its 394 unit and feature
 tests pass on PHP 8.4.24 with `laravel/framework` v13.31.0 and
 `kanopi/firewall` 2.39.0; the matrix above has not been re-run for it yet.
 
