@@ -28,11 +28,11 @@ use PHPUnit\Framework\Attributes\Test;
  *
  * The math provider is used because it is the only shipped provider that can be
  * solved without a third-party service, and it can be solved here honestly: the
- * expected answer travels in the signed `challenge_state` field, so the test
- * reads it out of the rendered interstitial exactly as a browser would read the
- * question, and posts it back through the real signing and verification path.
- * Nothing is stubbed — the HMAC is real, the token is real, and the cookie the
- * visitor gets back is the one the firewall will actually accept.
+ * test reads the question out of the rendered interstitial and adds the two
+ * numbers, exactly as a visitor would, then posts the answer back with the
+ * signed `challenge_state` through the real verification path. Nothing is
+ * stubbed — the HMAC is real, the token is real, and the cookie the visitor
+ * gets back is the one the firewall will actually accept.
  */
 final class ChallengeTest extends TestCase
 {
@@ -254,7 +254,7 @@ final class ChallengeTest extends TestCase
         $state = $this->extract($html, MathChallengeProvider::STATE_FIELD);
 
         $response = $this->post('/_firewall/challenge', [
-            MathChallengeProvider::ANSWER_FIELD => $this->solveState($state),
+            MathChallengeProvider::ANSWER_FIELD => $this->solve($html),
             MathChallengeProvider::STATE_FIELD => $state,
             MathChallengeProvider::REDIRECT_FIELD => '/gated',
             MathChallengeProvider::TTL_FIELD => '3600',
@@ -343,23 +343,25 @@ final class ChallengeTest extends TestCase
     /**
      * The correct answer to the question in a rendered interstitial.
      *
-     * The expected answer is the first half of the signed `challenge_state`
-     * field, which is how the provider stays stateless between rendering and
-     * verifying. Reading it is not cheating past the challenge: the signature
-     * is still verified server-side, so this exercises the real HMAC path.
-     * Parsing the rendered arithmetic instead would test the question's
-     * formatting rather than the round-trip.
+     * Read from the question the page prints, the way a visitor answers it.
+     * Since kanopi/firewall 2.39 the signed `challenge_state` carries an HMAC
+     * of the answer rather than the answer itself (kanopi/firewall#487), so
+     * the page is the only place left to read it from. The state is still
+     * posted back and verified server-side, so this exercises the real HMAC
+     * path.
      */
     private function answerFrom(TestResponse $interstitial): string
     {
-        return $this->solveState($this->extract((string) $interstitial->getContent(), MathChallengeProvider::STATE_FIELD));
+        return $this->solve((string) $interstitial->getContent());
     }
 
-    private function solveState(string $state): string
+    private function solve(string $html): string
     {
-        $this->assertStringContainsString('|', $state, 'The signed challenge state is malformed.');
+        $matched = preg_match('/(\d+)\s*\+\s*(\d+)/', $html, $sum);
 
-        return explode('|', $state, 2)[0];
+        $this->assertSame(1, $matched, 'The math interstitial should print the sum it is asking about.');
+
+        return (string) ((int) $sum[1] + (int) $sum[2]);
     }
 
     /**
