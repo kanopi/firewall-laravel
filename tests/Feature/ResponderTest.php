@@ -524,6 +524,32 @@ final class ResponderTest extends TestCase
         $this->assertSame([], $response->headers->getCookies());
     }
 
+    /**
+     * A responder built by hand, without the cookie-name resolver, still sets a cookie.
+     *
+     * The resolver argument was added in 1.4.0 and is optional: without it
+     * the name is this package's config value, or the library's default.
+     */
+    #[Test]
+    public function a_responder_built_without_the_name_resolver_reads_config(): void
+    {
+        $responder = fn (): FirewallResponder => new FirewallResponder(
+            \Kanopi\Firewall\Laravel\Support\Settings::for($this->app),
+            $this->app->make('view'),
+            fn (): \Kanopi\Firewall\Utility\ChallengePasses => $this->app->make(\Kanopi\Firewall\Utility\ChallengePasses::class)
+        );
+        $solve = static fn (FirewallResponder $responder): array => $responder->solved(
+            Request::create('/_firewall/challenge', 'POST'),
+            new ChallengeSolvedException('the-token', '/gated')
+        )->headers->getCookies();
+
+        config(['firewall.challenge.cookie_name' => null]);
+        $this->assertSame('fw_challenge_pass', $solve($responder())[0]->getName());
+
+        config(['firewall.challenge.cookie_name' => 'STYXKEY_own']);
+        $this->assertSame('STYXKEY_own', $solve($responder())[0]->getName());
+    }
+
     #[Test]
     public function a_solving_api_client_gets_json_rather_than_a_redirect(): void
     {
