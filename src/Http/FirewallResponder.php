@@ -56,11 +56,19 @@ final class FirewallResponder
      *   singleton and the configuration it reads is not: resolving per solve
      *   keeps it reading the same config the firewall that minted the token
      *   did.
+     * @param (\Closure(): string)|null $passCookieName
+     *   Resolves the pass cookie's effective name, for the same reason. It can
+     *   come from a preset rather than this package's config (#49), so the
+     *   service provider reads it from the merged configuration, and only
+     *   when a challenge is solved. Optional so that a responder built by
+     *   hand keeps working: without it the name is this package's config
+     *   value, or the library's default.
      */
     public function __construct(
         private readonly Settings $settings,
         private readonly ViewFactory $views,
-        private readonly \Closure $passes
+        private readonly \Closure $passes,
+        private readonly ?\Closure $passCookieName = null
     ) {
     }
 
@@ -269,7 +277,7 @@ final class FirewallResponder
             );
         }
 
-        $cookieName = $this->settings->text('firewall.challenge.cookie_name');
+        $cookieName = $this->passCookieName();
 
         if ($cookieName !== '') {
             // Attributes mirror what the library sets in `block` mode:
@@ -289,6 +297,20 @@ final class FirewallResponder
         }
 
         return $response;
+    }
+
+    /**
+     * The name of the cookie that carries the pass, or '' for none.
+     */
+    private function passCookieName(): string
+    {
+        if ($this->passCookieName instanceof \Closure) {
+            return ($this->passCookieName)();
+        }
+
+        $configured = $this->settings->section('firewall.challenge')['cookie_name'] ?? null;
+
+        return is_string($configured) ? $configured : 'fw_challenge_pass';
     }
 
     /**

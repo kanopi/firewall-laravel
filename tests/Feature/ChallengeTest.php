@@ -385,7 +385,7 @@ final class ChallengeTest extends TestCase
      */
     private function passCookie(TestResponse $response): ?\Symfony\Component\HttpFoundation\Cookie
     {
-        $name = (string) config('firewall.challenge.cookie_name');
+        $name = $this->app->make(\Kanopi\Firewall\Laravel\FirewallFactory::class)->passCookieName();
 
         foreach ($response->baseResponse->headers->getCookies() as $cookie) {
             if ($cookie->getName() === $name) {

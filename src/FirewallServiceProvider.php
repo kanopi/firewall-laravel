@@ -128,7 +128,8 @@ final class FirewallServiceProvider extends ServiceProvider
         $this->app->singleton(FirewallResponder::class, fn (): FirewallResponder => new FirewallResponder(
             Settings::for($this->app),
             $this->viewFactory(),
-            fn (): ChallengePasses => $this->app->make(ChallengePasses::class)
+            fn (): ChallengePasses => $this->app->make(ChallengePasses::class),
+            fn (): string => $this->factory()->passCookieName()
         ));
     }
 
@@ -265,10 +266,14 @@ final class FirewallServiceProvider extends ServiceProvider
      *
      * The token is already an HMAC-signed value the firewall checks, so
      * Laravel's encryption adds nothing to it.
+     *
+     * The name is the effective one, which a preset can set (#49): excluding
+     * `fw_challenge_pass` while `challenge-pantheon` has the firewall reading
+     * `STYXKEY_fw_challenge_pass` would bring #5 straight back.
      */
     private function excludePassCookieFromEncryption(): void
     {
-        $cookieName = Settings::for($this->app)->text('firewall.challenge.cookie_name');
+        $cookieName = $this->factory()->passCookieName();
 
         if ($cookieName !== '') {
             EncryptCookies::except($cookieName);

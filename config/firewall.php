@@ -269,10 +269,25 @@ return [
     | cannot carry a token. With per-route registration it is not automatic,
     | which is what `middleware.register_challenge_route` below is for.
     |
-    | On Pantheon, start `cookie_name` with `STYXKEY_` (for example
-    | FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass). Pantheon's edge
-    | strips other cookies, so the pass never comes back and every visitor who
-    | solves a challenge is challenged again, forever.
+    | `provider` and `cookie_name` are NULL unless their environment variables
+    | are set, and NULL means "not set here": a preset or a `configs` file
+    | decides, and otherwise the library's defaults apply (`math` and
+    | `fw_challenge_pass`). Any value you set here wins over both.
+    |
+    | Prefer `altcha` to the default `math` provider. Math asks its question
+    | in the page, so a script that reads the page can answer it, and since
+    | 2.39 `firewall:check --lint` warns on every rule math answers.
+    |
+    | On Pantheon, add the `challenge-pantheon` preset (2.39). Pantheon's edge
+    | strips every cookie whose name does not start with `STYXKEY_`, so the
+    | pass never comes back and every visitor who solves a challenge is
+    | challenged again, forever. The preset sets `cookie_name` to
+    | `STYXKEY_fw_challenge_pass` and `provider` to `altcha`. Setting
+    | FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass still works.
+    |
+    | `page` (2.37) brands the interstitial without publishing a view: `lang`,
+    | `title`, `heading`, `intro`, `button`, `error_message`, `styles` and
+    | `stylesheet`.
     |
     | `notice` (2.35) is plain text shown above the challenge form, such as a
     | contact address, for a visitor who keeps being challenged.
@@ -280,10 +295,10 @@ return [
     */
 
     'challenge' => [
-        'provider' => env('FIREWALL_CHALLENGE_PROVIDER', 'math'),
+        'provider' => env('FIREWALL_CHALLENGE_PROVIDER'),
         'secret' => env('FIREWALL_CHALLENGE_SECRET', ''),
         'path' => env('FIREWALL_CHALLENGE_PATH', '/_firewall/challenge'),
-        'cookie_name' => env('FIREWALL_CHALLENGE_COOKIE', 'fw_challenge_pass'),
+        'cookie_name' => env('FIREWALL_CHALLENGE_COOKIE'),
         'header_name' => 'X-Firewall-Challenge',
         'provider_options' => [],
         'audience' => env('FIREWALL_CHALLENGE_AUDIENCE', ''),

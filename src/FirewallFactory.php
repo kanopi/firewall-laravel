@@ -24,6 +24,7 @@ use Kanopi\Firewall\Laravel\Exceptions\IntegrationException;
 use Kanopi\Firewall\Laravel\Support\PackagePaths;
 use Kanopi\Firewall\Laravel\Support\Settings;
 use Kanopi\Firewall\Laravel\Support\StorageDirectories;
+use Kanopi\Firewall\Utility\Config;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -36,6 +37,11 @@ use Psr\Log\LoggerInterface;
  */
 final class FirewallFactory
 {
+    /**
+     * The library's default `challenge.cookie_name`.
+     */
+    private const DEFAULT_PASS_COOKIE = 'fw_challenge_pass';
+
     public function __construct(private readonly Application $app)
     {
     }
@@ -90,6 +96,56 @@ final class FirewallFactory
             $this->logHandlers()->all(),
             $this->managedRulesPath()
         );
+    }
+
+    /**
+     * The challenge pass cookie's name, as the firewall will read it.
+     *
+     * Not simply `firewall.challenge.cookie_name`. That is NULL unless
+     * FIREWALL_CHALLENGE_COOKIE is set, so a preset or a `configs` file can
+     * choose the name — the `challenge-pantheon` preset (2.39) sets a
+     * `STYXKEY_` one — and the cookie the responder sets and `EncryptCookies`
+     * leaves alone have to be the one the firewall reads, or a solved
+     * challenge is never honoured (#49).
+     *
+     * A value set in `config/firewall.php` is returned as it is, without
+     * loading anything: the translator merges this file's array last, so it
+     * wins. Otherwise the merged configuration decides, and then the
+     * library's own default.
+     *
+     * Called from `boot()`, on every request, so it fails soft. A
+     * configuration that cannot be loaded here cannot build a firewall
+     * either, and that is reported where the firewall is built, under
+     * `on_boot_failure`, rather than as an exception out of a service provider.
+     */
+    public function passCookieName(): string
+    {
+        $configured = $this->settings()->section('firewall.challenge')['cookie_name'] ?? null;
+
+        if (is_string($configured)) {
+            return $configured;
+        }
+
+        try {
+            // No trusted-proxy posture and no log handlers: neither reaches
+            // `challenge`, and resolving a log channel during `boot()` would
+            // be work, and a failure, for nothing.
+            $translator = new ConfigTranslator(
+                $this->settings()->section('firewall'),
+                $this->presetDirectory(),
+                null,
+                [],
+                $this->managedRulesPath()
+            );
+
+            $challenge = Config::load($translator->configs())['challenge'] ?? null;
+        } catch (\Throwable) {
+            $challenge = null;
+        }
+
+        $name = is_array($challenge) ? ($challenge['cookie_name'] ?? null) : null;
+
+        return is_string($name) ? $name : self::DEFAULT_PASS_COOKIE;
     }
 
     /**

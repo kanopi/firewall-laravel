@@ -206,6 +206,28 @@ final class ConfigTranslatorTest extends TestCase
     }
 
     /**
+     * An unset challenge setting is left to a preset, not sent as NULL (#49).
+     *
+     * The library fills its challenge defaults with `array_replace()`, so a
+     * NULL would replace them, and this array is merged last, so a value
+     * would outvote `challenge-pantheon`. An empty string is a value: it is
+     * how the pass cookie is switched off.
+     */
+    #[Test]
+    public function unset_challenge_settings_are_left_out(): void
+    {
+        $inline = $this->translator([
+            'challenge' => ['provider' => null, 'cookie_name' => '', 'secret' => 's'],
+        ])->inlineConfig();
+
+        $this->assertSame(['cookie_name' => '', 'secret' => 's'], $inline['challenge']);
+
+        $inline = $this->translator(['challenge' => ['provider' => null, 'cookie_name' => null]])->inlineConfig();
+
+        $this->assertArrayNotHasKey('challenge', $inline);
+    }
+
+    /**
      * The sections added in 2.30 and 2.33 reach the library, ahead of `plugins`.
      */
     #[Test]

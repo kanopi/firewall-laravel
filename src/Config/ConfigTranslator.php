@@ -314,6 +314,14 @@ final class ConfigTranslator
             unset($inline['global']);
         }
 
+        $challengeSection = $this->challengeSection();
+
+        if ($challengeSection !== []) {
+            $inline['challenge'] = $challengeSection;
+        } else {
+            unset($inline['challenge']);
+        }
+
         $plainHandlers = array_values(array_filter(
             $this->loggerHandlers,
             static fn (array $definition): bool => !self::holdsObject($definition)
@@ -404,6 +412,25 @@ final class ConfigTranslator
         }
 
         return $global;
+    }
+
+    /**
+     * The `challenge:` section, without the settings left unset.
+     *
+     * NULL means "not configured", as it does in `global`. `provider` and
+     * `cookie_name` default to NULL unless their environment variables are
+     * set, so that a preset or a YAML file can choose them: the
+     * `challenge-pantheon` preset (2.39) sets `provider: altcha` and a
+     * `STYXKEY_` cookie, and this array is merged last, so a value here
+     * always wins. Passing NULL through would be worse than dropping it — the
+     * library fills its defaults with `array_replace()`, so a NULL would
+     * replace `fw_challenge_pass` with nothing (#49).
+     *
+     * @return array<string, mixed>
+     */
+    private function challengeSection(): array
+    {
+        return array_filter($this->section('challenge'), static fn ($value): bool => $value !== null);
     }
 
     /**
