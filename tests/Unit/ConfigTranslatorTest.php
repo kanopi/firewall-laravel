@@ -206,6 +206,28 @@ final class ConfigTranslatorTest extends TestCase
     }
 
     /**
+     * An unset challenge setting is left to a preset, not sent as NULL (#49).
+     *
+     * The library fills its challenge defaults with `array_replace()`, so a
+     * NULL would replace them, and this array is merged last, so a value
+     * would outvote `challenge-pantheon`. An empty string is a value: it is
+     * how the pass cookie is switched off.
+     */
+    #[Test]
+    public function unset_challenge_settings_are_left_out(): void
+    {
+        $inline = $this->translator([
+            'challenge' => ['provider' => null, 'cookie_name' => '', 'secret' => 's'],
+        ])->inlineConfig();
+
+        $this->assertSame(['cookie_name' => '', 'secret' => 's'], $inline['challenge']);
+
+        $inline = $this->translator(['challenge' => ['provider' => null, 'cookie_name' => null]])->inlineConfig();
+
+        $this->assertArrayNotHasKey('challenge', $inline);
+    }
+
+    /**
      * The sections added in 2.30 and 2.33 reach the library, ahead of `plugins`.
      */
     #[Test]
@@ -307,12 +329,20 @@ final class ConfigTranslatorTest extends TestCase
         );
     }
 
+    /**
+     * Keyed, so they add to the handlers a preset or YAML file declared (#50).
+     *
+     * Since kanopi/firewall 2.38 a later list replaces an earlier one.
+     */
     #[Test]
     public function it_includes_the_logger_handlers_it_was_given(): void
     {
-        $handlers = [['class' => 'Monolog\Handler\NullHandler']];
+        $handlers = [['class' => 'Monolog\Handler\NullHandler'], ['class' => 'Monolog\Handler\TestHandler']];
 
-        $this->assertSame($handlers, $this->translator([], loggerHandlers: $handlers)->inlineConfig()['logger']);
+        $this->assertSame(
+            ['laravel_config_0' => $handlers[0], 'laravel_config_1' => $handlers[1]],
+            $this->translator([], loggerHandlers: $handlers)->inlineConfig()['logger']
+        );
     }
 
     /**
@@ -332,7 +362,7 @@ final class ConfigTranslatorTest extends TestCase
 
         $translator = $this->translator([], loggerHandlers: [['class' => $instance], $plain, $withObjectArgument]);
 
-        $this->assertSame([$plain], $translator->inlineConfig()['logger']);
+        $this->assertSame(['laravel_config_0' => $plain], $translator->inlineConfig()['logger']);
 
         $overrides = $translator->overrides();
         $this->assertSame(['class' => $instance], $overrides['[logger][laravel_0]']);

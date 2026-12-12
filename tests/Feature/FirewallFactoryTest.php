@@ -358,6 +358,39 @@ final class FirewallFactoryTest extends TestCase
         return new FirewallFactory($this->app);
     }
 
+    /**
+     * Handlers from `config/firewall.php` add to a YAML file's, not replace them (#50).
+     *
+     * Since kanopi/firewall 2.38 a later config input's list replaces an
+     * earlier one, so the plain list this package used to send left only its
+     * own handlers: `[NullHandler, TestHandler]` on 2.36, `[TestHandler]` on
+     * 2.39. A `DatabaseHandler` audit log declared in YAML went silent.
+     */
+    #[Test]
+    public function configured_log_handlers_add_to_the_yaml_handlers(): void
+    {
+        $yaml = $this->writeConfig("logger:\n  - class: Monolog\\Handler\\NullHandler\n");
+
+        try {
+            config([
+                'firewall.configs' => [$yaml],
+                'firewall.logger.handlers' => [['class' => \Monolog\Handler\TestHandler::class]],
+            ]);
+
+            $this->factory()->make();
+
+            $classes = array_map(
+                static fn (object $handler): string => $handler::class,
+                \Kanopi\Firewall\Logging\LoggingFactory::logger()->getHandlers()
+            );
+
+            $this->assertContains(\Monolog\Handler\NullHandler::class, $classes);
+            $this->assertContains(\Monolog\Handler\TestHandler::class, $classes);
+        } finally {
+            unlink($yaml);
+        }
+    }
+
     private function writeConfig(string $contents): string
     {
         $path = tempnam(sys_get_temp_dir(), 'firewall-test-');

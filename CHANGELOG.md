@@ -5,6 +5,117 @@ All notable changes to `kanopi/firewall-laravel` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0](https://github.com/kanopi/firewall-laravel/releases/tag/v1.4.0) — 2026-12-11
+
+Support for kanopi/firewall 2.39. The library's own block and lockdown pages
+and its JSON refusal (2.37) are now served as it builds them, the
+`challenge-pantheon` preset (2.39) now takes effect, and log handlers in
+`config/firewall.php` once again add to a preset's instead of replacing them.
+2.39 also stops the default `math` challenge from sending its answer to the
+browser.
+
+### Upgrading
+
+1. **Run `php artisan firewall:migrate` if the firewall logs to a database.**
+   2.37 adds two indexes to `firewall_log` and 2.39 an `outcome` column with
+   its own index. Until it runs, each request that logs a verdict pays one
+   failed insert and a warning. On a large table, run
+   `php artisan firewall:log-prune` first and migrate off-peak.
+2. **Check what a borrowed log channel does with challenges.** An enforced
+   challenge now logs at `warning`, as a block does (2.39), so every served
+   challenge reaches the channel's handlers. A channel that posts to Slack,
+   emails or pages somebody will start doing that for challenges.
+3. **Lists in `config/firewall.php` replace a preset's** (2.38). A list set in
+   `global` here, such as `trusted_proxies` or `lockdown_allow`, used to be
+   appended to the same list from `presets` or `configs`; it is now the whole
+   list. Put each list in one place. `[]` here now clears one. Root `plugins`
+   still append, and so do log handlers (see Fixed).
+4. **`challenge.provider` and `challenge.cookie_name` default to `null`** in the
+   shipped config, unless `FIREWALL_CHALLENGE_PROVIDER` or
+   `FIREWALL_CHALLENGE_COOKIE` is set. With nothing else choosing them, the
+   library's defaults apply, which are the same `math` and
+   `fw_challenge_pass`. A **published** `config/firewall.php` still sends
+   `'math'` and `'fw_challenge_pass'` and so still outvotes any preset: change
+   those two lines to `env('FIREWALL_CHALLENGE_PROVIDER')` and
+   `env('FIREWALL_CHALLENGE_COOKIE')` to let `challenge-pantheon` work.
+5. **On Pantheon, add the `challenge-pantheon` preset** next to
+   `storage-pantheon` if you use challenge rules, and still set
+   `FIREWALL_CHALLENGE_SECRET`. `FIREWALL_CHALLENGE_COOKIE=STYXKEY_…` keeps
+   working, and wins over the preset.
+6. **Remove the `logging-pantheon` preset** if you use it. It is retired
+   (2.39): it still loads, but configures nothing and warns on every load.
+7. **Move challenge rules off `math`.** `firewall:check --lint` warns on every
+   rule `math` answers (2.39), because the question is in the page and a
+   script that reads it passes. `altcha` costs a bot real work with no third
+   party: set `FIREWALL_CHALLENGE_PROVIDER=altcha`.
+8. **A missing include now stops the firewall starting under
+   `global.require_config`** (2.39), where it used to start without the
+   including file's rules. Run `php artisan firewall:doctor` before deploying
+   and fix any missing include it reports.
+
+These library changes also arrive with the new minimum:
+
+- **The math challenge no longer sends its answer to the client** (2.39). The
+  interstitial's `challenge_state` carried it, so a script could post it
+  back without reading the question. It now carries an HMAC of the answer.
+  During a rolling deploy, a challenge rendered by one version and answered
+  on the other is refused once and shown again.
+- **Two concurrent writers no longer both win** (2.39). A spent ALTCHA
+  solution replayed in the same instant could pass twice, and two requests
+  blocking one address at once failed the second with a duplicate key. A
+  subclass of `InMemoryStorage` or `DatabaseStorage` that overrides
+  `get()`/`set()` must now override `add()` too.
+- **The compiled config cache hits on web requests** (2.37). It used to miss
+  on every one under PHP-FPM.
+- **`firewall:check --lint` warns about more rules** (2.39): a negated
+  condition among a rule's alternatives, and a challenge or redirect rule that
+  is served instead of an overlapping block rule.
+
+### Changed
+
+- **Requires `kanopi/firewall` ^2.39** (was ^2.36) (#51). The block page fix
+  needs `FirewallBlockedException::getContentType()` (2.37). The library's
+  PHP and Symfony ranges are unchanged.
+
+### Fixed
+
+- **`block_page`, `lockdown_page` and `banning_json` were mangled (#48).**
+  Since 2.37 a block's message can be a complete HTML page or a JSON body.
+  The page was escaped into the `block` view, so visitors saw its HTML
+  source, and the JSON was wrapped in `{"message": …}`, encoded twice. Both
+  are now sent as the library built them: a page with its
+  `Content-Security-Policy` and `nosniff`, JSON with `nosniff`, both with the
+  no-cache headers and a lockdown's `Retry-After`. A plain-text message still
+  goes through the view.
+- **The `challenge-pantheon` preset had no effect (#49).** `config/firewall.php`
+  always sent `challenge.provider` and `challenge.cookie_name`, and its array
+  is merged last. Both are now left out unless set. The cookie the responder
+  sets and the one `EncryptCookies` leaves alone are now the firewall's
+  effective name, read from the merged configuration, so they follow a
+  preset too.
+- **`logger.handlers` replaced a preset's log handlers (#50).** 2.38 made a
+  later list replace an earlier one, so handlers from `config/firewall.php`
+  silently dropped any `logger:` handlers from `presets` or `configs`, such as
+  a `DatabaseHandler` audit log. They are now sent as named entries
+  (`laravel_config_0`, …) that add to the YAML's, in the runtime config and
+  in the YAML the Artisan commands write.
+
+### Documentation
+
+- `config/firewall.php` lists the `challenge-pantheon`, `headless-browsers`
+  and `honeypot` presets, marks `logging-pantheon` retired, and describes the
+  `block_page`, `lockdown_page`, `banning_json` and `reverse_dns` global keys
+  and the list-replace merge (#52).
+- The README covers `challenge.page` for branding the interstitial, the
+  library's own block page, the Pantheon preset, list replacement, and
+  challenges logging at `warning`.
+
+### Tests
+
+- The challenge round trip reads the math question from the page and adds
+  the two numbers, as a visitor does, since the state no longer carries the
+  answer (#47).
+
 ## [1.3.0](https://github.com/kanopi/firewall-laravel/releases/tag/v1.3.0) — 2026-09-30
 
 Support for kanopi/firewall 2.36. Every firewall response is now kept out of

@@ -156,7 +156,24 @@ return [
         /*
          * Everything else the library's `global:` block accepts —
          * `status_code`, `banning_message`, `multiple_offenses`, `sources`,
-         * `stale_source_error_after` — can be added here verbatim.
+         * `stale_source_error_after` — can be added here verbatim. So can:
+         *
+         *  - `block_page` and `lockdown_page` (2.37): TRUE, or a map of
+         *    `lang`, `title`, `heading`, `message`, `styles`, `stylesheet`
+         *    and `template`, to refuse with an HTML page instead of a line
+         *    of text. The library builds the page and it is sent as it is,
+         *    not through the `block` view below.
+         *  - `banning_json` (2.37): TRUE answers a client whose first
+         *    `Accept` preference is JSON with the library's JSON body.
+         *  - `reverse_dns` (2.38): a DNS-over-HTTPS provider for crawler
+         *    verification, so a slow resolver cannot hold a worker for
+         *    seconds. Needs `ext-curl`, and naming a provider sends visitors'
+         *    reverse-DNS names to it: read the library's docs first.
+         *
+         * A list set here, such as `trusted_proxies` or `lockdown_allow`,
+         * REPLACES the same list from a preset or a `configs` file
+         * (kanopi/firewall 2.38). It used to be appended. Put the whole list
+         * in one place; `[]` here clears it.
          */
     ],
 
@@ -172,8 +189,12 @@ return [
     |
     | Available: wordpress, drupal, drupal-admin, malicious-requests,
     | malicious-urls, rate-limiting, search-bots, ai-crawlers,
-    | ai-crawlers-challenge, ai-answer-engines, logging-pantheon,
-    | storage-pantheon.
+    | ai-crawlers-challenge, ai-answer-engines, headless-browsers, honeypot,
+    | storage-pantheon, challenge-pantheon.
+    |
+    | `logging-pantheon` is retired (kanopi/firewall 2.39): it still loads, but
+    | configures nothing and warns on every load. Remove it, and log to the
+    | database with `DatabaseHandler` instead.
     |
     */
 
@@ -269,10 +290,25 @@ return [
     | cannot carry a token. With per-route registration it is not automatic,
     | which is what `middleware.register_challenge_route` below is for.
     |
-    | On Pantheon, start `cookie_name` with `STYXKEY_` (for example
-    | FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass). Pantheon's edge
-    | strips other cookies, so the pass never comes back and every visitor who
-    | solves a challenge is challenged again, forever.
+    | `provider` and `cookie_name` are NULL unless their environment variables
+    | are set, and NULL means "not set here": a preset or a `configs` file
+    | decides, and otherwise the library's defaults apply (`math` and
+    | `fw_challenge_pass`). Any value you set here wins over both.
+    |
+    | Prefer `altcha` to the default `math` provider. Math asks its question
+    | in the page, so a script that reads the page can answer it, and since
+    | 2.39 `firewall:check --lint` warns on every rule math answers.
+    |
+    | On Pantheon, add the `challenge-pantheon` preset (2.39). Pantheon's edge
+    | strips every cookie whose name does not start with `STYXKEY_`, so the
+    | pass never comes back and every visitor who solves a challenge is
+    | challenged again, forever. The preset sets `cookie_name` to
+    | `STYXKEY_fw_challenge_pass` and `provider` to `altcha`. Setting
+    | FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass still works.
+    |
+    | `page` (2.37) brands the interstitial without publishing a view: `lang`,
+    | `title`, `heading`, `intro`, `button`, `error_message`, `styles` and
+    | `stylesheet`.
     |
     | `notice` (2.35) is plain text shown above the challenge form, such as a
     | contact address, for a visitor who keeps being challenged.
@@ -280,10 +316,10 @@ return [
     */
 
     'challenge' => [
-        'provider' => env('FIREWALL_CHALLENGE_PROVIDER', 'math'),
+        'provider' => env('FIREWALL_CHALLENGE_PROVIDER'),
         'secret' => env('FIREWALL_CHALLENGE_SECRET', ''),
         'path' => env('FIREWALL_CHALLENGE_PATH', '/_firewall/challenge'),
-        'cookie_name' => env('FIREWALL_CHALLENGE_COOKIE', 'fw_challenge_pass'),
+        'cookie_name' => env('FIREWALL_CHALLENGE_COOKIE'),
         'header_name' => 'X-Firewall-Challenge',
         'provider_options' => [],
         'audience' => env('FIREWALL_CHALLENGE_AUDIENCE', ''),
@@ -343,8 +379,13 @@ return [
     | channel name `firewall`, so they stay filterable.
     |
     | Set `channel` to NULL to opt out, and add library-format handler
-    | definitions under `handlers` instead. `handlers` is appended either way,
-    | so a channel plus one extra handler is a valid combination.
+    | definitions under `handlers` instead. `handlers` is used either way, so a
+    | channel plus one extra handler is a valid combination.
+    |
+    | Both add to any `logger:` handlers a preset or a `configs` file declares,
+    | such as a `DatabaseHandler` audit log; neither replaces them. That takes
+    | care on kanopi/firewall 2.38+, where a later list replaces an earlier
+    | one, so these are sent as named entries rather than as a list.
     |
     */
 
@@ -458,7 +499,12 @@ return [
     | from the challenge provider, which owns the form, the nonce and the
     | JavaScript that carries the token back. The view receives it as `$body`
     | and can decorate around it, but must echo it unescaped for the challenge
-    | to be solvable.
+    | to be solvable. To change its wording or colours, `challenge.page` is
+    | simpler than a view.
+    |
+    | `block` is not used when `global.block_page`, `global.lockdown_page` or
+    | `global.banning_json` gives the library's own body: that is sent as it
+    | is.
     |
     */
 

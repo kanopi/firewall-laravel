@@ -314,16 +314,55 @@ final class ConfigTranslator
             unset($inline['global']);
         }
 
-        $plainHandlers = array_values(array_filter(
+        $challengeSection = $this->challengeSection();
+
+        if ($challengeSection !== []) {
+            $inline['challenge'] = $challengeSection;
+        } else {
+            unset($inline['challenge']);
+        }
+
+        $plainHandlers = self::keyedHandlers(array_values(array_filter(
             $this->loggerHandlers,
             static fn (array $definition): bool => !self::holdsObject($definition)
-        ));
+        )));
 
         if ($plainHandlers !== []) {
             $inline['logger'] = $plainHandlers;
         }
 
         return $inline;
+    }
+
+    /**
+     * Handler definitions from `config/firewall.php`, keyed so they add to the YAML's.
+     *
+     * Since kanopi/firewall 2.38 a list in a later config input *replaces* the
+     * one before it (kanopi/firewall#481), where it used to be appended. Sent
+     * as a list, `firewall.logger.handlers` silently dropped every handler a
+     * preset or a `configs` file declared — a `DatabaseHandler` audit log, for
+     * one (#50). A map merges key by key, and the library iterates the section
+     * without reading its keys, so named entries sit beside the YAML's list,
+     * after it, which is where an appended list used to put them.
+     *
+     * `laravel_config_N` rather than the `laravel_N` the borrowed handlers
+     * use, so the two cannot overwrite each other. Shared with the Artisan
+     * commands, whose dumped YAML has the same problem from the other side:
+     * an included file's list replaced the dumped one.
+     *
+     * @param array<int, array<string, mixed>> $handlers
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public static function keyedHandlers(array $handlers): array
+    {
+        $keyed = [];
+
+        foreach (array_values($handlers) as $index => $definition) {
+            $keyed[sprintf('laravel_config_%d', $index)] = $definition;
+        }
+
+        return $keyed;
     }
 
     /**
@@ -404,6 +443,25 @@ final class ConfigTranslator
         }
 
         return $global;
+    }
+
+    /**
+     * The `challenge:` section, without the settings left unset.
+     *
+     * NULL means "not configured", as it does in `global`. `provider` and
+     * `cookie_name` default to NULL unless their environment variables are
+     * set, so that a preset or a YAML file can choose them: the
+     * `challenge-pantheon` preset (2.39) sets `provider: altcha` and a
+     * `STYXKEY_` cookie, and this array is merged last, so a value here
+     * always wins. Passing NULL through would be worse than dropping it — the
+     * library fills its defaults with `array_replace()`, so a NULL would
+     * replace `fw_challenge_pass` with nothing (#49).
+     *
+     * @return array<string, mixed>
+     */
+    private function challengeSection(): array
+    {
+        return array_filter($this->section('challenge'), static fn ($value): bool => $value !== null);
     }
 
     /**

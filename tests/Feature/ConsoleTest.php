@@ -564,6 +564,8 @@ final class ConsoleTest extends TestCase
             $contents = (string) file_get_contents((string) reset($dumps));
 
             $this->assertStringContainsString('NullHandler', $contents);
+            // Keyed, so an included file's `logger:` list cannot replace it (#50).
+            $this->assertStringContainsString('laravel_config_0:', $contents);
             $this->assertStringNotContainsString('not-an-array', $contents);
             $this->assertStringNotContainsString('no class key', $contents);
         } finally {

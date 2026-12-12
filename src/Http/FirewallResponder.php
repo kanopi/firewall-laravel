@@ -20,6 +20,7 @@ use Kanopi\Firewall\Exception\FirewallException;
 use Kanopi\Firewall\Exception\FirewallLockdownException;
 use Kanopi\Firewall\Exception\FirewallRedirectException;
 use Kanopi\Firewall\Laravel\Support\Settings;
+use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\Firewall\Utility\NoStore;
 use Kanopi\Firewall\Utility\ChallengePasses;
 use Symfony\Component\HttpFoundation\Cookie;
@@ -55,11 +56,19 @@ final class FirewallResponder
      *   singleton and the configuration it reads is not: resolving per solve
      *   keeps it reading the same config the firewall that minted the token
      *   did.
+     * @param (\Closure(): string)|null $passCookieName
+     *   Resolves the pass cookie's effective name, for the same reason. It can
+     *   come from a preset rather than this package's config (#49), so the
+     *   service provider reads it from the merged configuration, and only
+     *   when a challenge is solved. Optional so that a responder built by
+     *   hand keeps working: without it the name is this package's config
+     *   value, or the library's default.
      */
     public function __construct(
         private readonly Settings $settings,
         private readonly ViewFactory $views,
-        private readonly \Closure $passes
+        private readonly \Closure $passes,
+        private readonly ?\Closure $passCookieName = null
     ) {
     }
 
@@ -74,11 +83,23 @@ final class FirewallResponder
      * to the view as data and escaped there — it can contain the client's own
      * IP address and the requested URL through the library's template tokens,
      * which makes it attacker-influenced text.
+     *
+     * Unless the library already wrote the whole body. Since 2.37 the message
+     * can be a complete HTML document (`global.block_page`,
+     * `global.lockdown_page`, a rule's `metadata.block_page`) or a JSON body
+     * (`global.banning_json`), and `getContentType()` says which. Those are
+     * sent as they are: see `finishedBody()`.
      */
     public function block(Request $request, FirewallBlockedException $exception): Response
     {
         $status = $exception->getStatusCode();
         $headers = $this->retryAfterHeaders($exception);
+
+        $finished = $this->finishedBody($exception, $status, $headers);
+
+        if ($finished instanceof Response) {
+            return $finished;
+        }
 
         if ($this->wantsJson($request)) {
             return new \Illuminate\Http\JsonResponse([
@@ -102,6 +123,41 @@ final class FirewallResponder
             $status,
             $headers + $this->noStoreHeaders()
         );
+    }
+
+    /**
+     * The library's own block page or JSON body, sent as it is (2.37).
+     *
+     * The library builds these itself and escapes every placeholder it
+     * substitutes, so the body is finished: escaping it into `block.blade.php`
+     * showed the visitor the page's HTML source, and wrapping it in this
+     * package's `{"message": …}` encoded the JSON a second time (#48). The
+     * headers are the ones the library sends with each in `block` mode: the
+     * page's `Content-Security-Policy`, which refuses script outright, and
+     * `nosniff` on both.
+     *
+     * NULL for the plain-text message, which still goes through the view.
+     *
+     * @param array<string, string> $headers
+     */
+    private function finishedBody(FirewallBlockedException $exception, int $status, array $headers): ?Response
+    {
+        $contentType = $exception->getContentType();
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        $headers = ['Content-Type' => $contentType, 'X-Content-Type-Options' => 'nosniff']
+            + $headers
+            + $this->noStoreHeaders();
+
+        return match ($mediaType) {
+            'text/html' => new Response(
+                $exception->getMessage(),
+                $status,
+                ['Content-Security-Policy' => BlockPage::CONTENT_SECURITY_POLICY] + $headers
+            ),
+            'application/json' => new Response($exception->getMessage(), $status, $headers),
+            default => null,
+        };
     }
 
     /**
@@ -221,7 +277,7 @@ final class FirewallResponder
             );
         }
 
-        $cookieName = $this->settings->text('firewall.challenge.cookie_name');
+        $cookieName = $this->passCookieName();
 
         if ($cookieName !== '') {
             // Attributes mirror what the library sets in `block` mode:
@@ -241,6 +297,20 @@ final class FirewallResponder
         }
 
         return $response;
+    }
+
+    /**
+     * The name of the cookie that carries the pass, or '' for none.
+     */
+    private function passCookieName(): string
+    {
+        if ($this->passCookieName instanceof \Closure) {
+            return ($this->passCookieName)();
+        }
+
+        $configured = $this->settings->section('firewall.challenge')['cookie_name'] ?? null;
+
+        return is_string($configured) ? $configured : 'fw_challenge_pass';
     }
 
     /**
@@ -280,11 +350,11 @@ final class FirewallResponder
     }
 
     /**
-     * One value from the exception's render context, untyped.
+     * One value from the exception's render context.
      *
-     * The library declares the context `array<string, string>`, but since 2.35
-     * `notices` in it is a list. Read through `mixed` so the narrowing above
-     * reflects what arrives rather than what the docblock claims.
+     * The library declares the context `array<string, mixed>` (2.36.1), and
+     * its values differ in shape: `notices` is a list of strings and `page` a
+     * map. Returned as `mixed`, so each caller narrows the one it reads.
      */
     private function contextValue(ChallengeRequiredException $exception, string $key): mixed
     {
