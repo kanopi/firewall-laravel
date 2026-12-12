@@ -130,6 +130,51 @@ final class ChallengeTest extends TestCase
     }
 
     /**
+     * The pass cookie is scoped to `challenge.cookie_path` (kanopi/firewall 2.40).
+     *
+     * On a CDN that keys its cache on the cookie (Pantheon's `STYXKEY_`), a
+     * pass sent with every page misses the cache on every page. The library
+     * decides the path, including falling back to `/` when the page being
+     * returned to is outside it, and the responder has to set the cookie with
+     * that path rather than its own.
+     */
+    #[Test]
+    public function the_pass_cookie_is_scoped_to_the_configured_cookie_path(): void
+    {
+        config(['firewall.challenge.cookie_path' => '/gated']);
+
+        $interstitial = $this->get('/gated');
+        $cookie = $this->passCookie($this->postSolution($interstitial, $this->answerFrom($interstitial)));
+
+        $this->assertNotNull($cookie);
+        $this->assertSame('/gated', $cookie->getPath());
+    }
+
+    /**
+     * A pass earned outside `challenge.cookie_path` is set for `/` (2.40).
+     *
+     * Scoped to the configured path, it would never come back to the page the
+     * visitor was challenged on, and they would be challenged on every visit.
+     */
+    #[Test]
+    public function a_pass_earned_outside_the_cookie_path_is_set_for_the_whole_site(): void
+    {
+        config(['firewall.challenge.cookie_path' => '/search']);
+
+        $interstitial = $this->get('/gated');
+        $solved = $this->postSolution($interstitial, $this->answerFrom($interstitial));
+        $cookie = $this->passCookie($solved);
+
+        $this->assertNotNull($cookie);
+        $this->assertSame('/', $cookie->getPath());
+
+        $this->withUnencryptedCookie((string) $cookie->getName(), (string) $cookie->getValue())
+            ->get('/gated')
+            ->assertOk()
+            ->assertSee('through');
+    }
+
+    /**
      * The response that sets the pass cookie is kept out of every cache (2.34.1).
      *
      * A cached copy would hand one visitor's pass token to the next.

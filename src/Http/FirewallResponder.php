@@ -287,10 +287,15 @@ final class FirewallResponder
             // encrypt the value via EncryptCookies — the firewall verifies
             // this cookie's HMAC itself, before Laravel's middleware has a
             // chance to decrypt it, so an encrypted value would never verify.
+            //
+            // The path is the library's (2.40): `challenge.cookie_path`, or
+            // `/` when the page being returned to is outside it. Hard-coding
+            // `/` sent the pass with every page, which on a CDN keyed on the
+            // cookie (Pantheon's `STYXKEY_`) missed the cache on all of them.
             $response->headers->setCookie(Cookie::create($cookieName)
                 ->withValue($exception->getToken())
                 ->withExpires(time() + $ttl)
-                ->withPath('/')
+                ->withPath($exception->getCookiePath())
                 ->withSecure(true)
                 ->withHttpOnly(true)
                 ->withSameSite(Cookie::SAMESITE_STRICT));

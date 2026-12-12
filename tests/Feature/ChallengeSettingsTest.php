@@ -171,6 +171,38 @@ final class ChallengeSettingsTest extends TestCase
     }
 
     /**
+     * `FIREWALL_CHALLENGE_COOKIE_PATH` sets `challenge.cookie_path` (kanopi/firewall 2.40).
+     *
+     * Unset or empty, it is NULL and left out of the config this package
+     * sends, so the library's `/` applies: an empty string would be a path the
+     * firewall refuses to start with.
+     */
+    #[Test]
+    public function the_env_var_sets_the_cookie_path(): void
+    {
+        $this->assertNull($this->shippedChallenge()['cookie_path']);
+
+        putenv('FIREWALL_CHALLENGE_COOKIE_PATH=');
+
+        try {
+            $empty = $this->shippedChallenge()['cookie_path'];
+            putenv('FIREWALL_CHALLENGE_COOKIE_PATH=/search');
+            $set = $this->shippedChallenge()['cookie_path'];
+        } finally {
+            putenv('FIREWALL_CHALLENGE_COOKIE_PATH');
+        }
+
+        $this->assertNull($empty);
+        $this->assertSame('/search', $set);
+
+        config(['firewall.challenge.cookie_path' => null]);
+        $this->assertArrayNotHasKey('cookie_path', $this->factory()->translator()->inlineConfig()['challenge']);
+
+        config(['firewall.challenge.cookie_path' => '/search']);
+        $this->assertSame('/search', $this->factory()->translator()->inlineConfig()['challenge']['cookie_path']);
+    }
+
+    /**
      * @param \Illuminate\Foundation\Application $app
      */
     protected function withPantheonPreset($app): void

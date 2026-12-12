@@ -306,6 +306,18 @@ return [
     | `STYXKEY_fw_challenge_pass` and `provider` to `altcha`. Setting
     | FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass still works.
     |
+    | `cookie_path` (2.40) scopes the pass cookie, so the browser sends it only
+    | under that path: `/search` covers `/search` and `/search/…`. NULL (the
+    | default) is `/`, the whole site. Pantheon's CDN keys its cache on a
+    | `STYXKEY_` cookie, so a pass sent with every page misses the cache on
+    | every page until it expires: set this to where your challenge rules are.
+    | A pass earned on a page outside it is set for `/` instead, with a
+    | warning in the log, rather than challenging the visitor on every visit.
+    |
+    | The default `math` provider takes `max_attempts` answers per question
+    | (2.40; default 3, at most 20), set under `provider_options`, and a
+    | solved question cannot be posted again.
+    |
     | `page` (2.37) brands the interstitial without publishing a view: `lang`,
     | `title`, `heading`, `intro`, `button`, `error_message`, `styles` and
     | `stylesheet`.
@@ -320,6 +332,9 @@ return [
         'secret' => env('FIREWALL_CHALLENGE_SECRET', ''),
         'path' => env('FIREWALL_CHALLENGE_PATH', '/_firewall/challenge'),
         'cookie_name' => env('FIREWALL_CHALLENGE_COOKIE'),
+        // An empty value is unset rather than an invalid path the firewall
+        // would refuse to start with.
+        'cookie_path' => env('FIREWALL_CHALLENGE_COOKIE_PATH') ?: null,
         'header_name' => 'X-Firewall-Challenge',
         'provider_options' => [],
         'audience' => env('FIREWALL_CHALLENGE_AUDIENCE', ''),
