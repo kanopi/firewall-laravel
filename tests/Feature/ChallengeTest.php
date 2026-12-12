@@ -130,6 +130,108 @@ final class ChallengeTest extends TestCase
     }
 
     /**
+     * The pass cookie is scoped to `challenge.cookie_path` (kanopi/firewall 2.40).
+     *
+     * On a CDN that keys its cache on the cookie (Pantheon's `STYXKEY_`), a
+     * pass sent with every page misses the cache on every page. The library
+     * decides the path, including falling back to `/` when the page being
+     * returned to is outside it, and the responder has to set the cookie with
+     * that path rather than its own.
+     */
+    #[Test]
+    public function the_pass_cookie_is_scoped_to_the_configured_cookie_path(): void
+    {
+        config(['firewall.challenge.cookie_path' => '/gated']);
+
+        $interstitial = $this->get('/gated');
+        $cookie = $this->passCookie($this->postSolution($interstitial, $this->answerFrom($interstitial)));
+
+        $this->assertNotNull($cookie);
+        $this->assertSame('/gated', $cookie->getPath());
+    }
+
+    /**
+     * A pass earned outside `challenge.cookie_path` is set for `/` (2.40).
+     *
+     * Scoped to the configured path, it would never come back to the page the
+     * visitor was challenged on, and they would be challenged on every visit.
+     */
+    #[Test]
+    public function a_pass_earned_outside_the_cookie_path_is_set_for_the_whole_site(): void
+    {
+        config(['firewall.challenge.cookie_path' => '/search']);
+
+        $interstitial = $this->get('/gated');
+        $solved = $this->postSolution($interstitial, $this->answerFrom($interstitial));
+        $cookie = $this->passCookie($solved);
+
+        $this->assertNotNull($cookie);
+        $this->assertSame('/', $cookie->getPath());
+
+        $this->withUnencryptedCookie((string) $cookie->getName(), (string) $cookie->getValue())
+            ->get('/gated')
+            ->assertOk()
+            ->assertSee('through');
+    }
+
+    /**
+     * A solved math question cannot be posted again (kanopi/firewall 2.40).
+     *
+     * The library spends the state in the storage this package builds, so a
+     * solve that could be replayed here would mean the storage is not the one
+     * the firewall answers from from one request to the next.
+     */
+    #[Test]
+    public function a_solved_math_question_cannot_be_replayed(): void
+    {
+        $interstitial = $this->get('/gated');
+        $answer = $this->answerFrom($interstitial);
+
+        $this->assertNotNull($this->passCookie($this->postSolution($interstitial, $answer)));
+
+        $replayed = $this->postSolution($interstitial, $answer);
+
+        $replayed->assertOk();
+        $replayed->assertSee(MathChallengeProvider::ANSWER_FIELD, false);
+        $this->assertNull($this->passCookie($replayed), 'A spent math question must not issue a second pass.');
+    }
+
+    /**
+     * A math question takes `max_attempts` answers, then refuses the right one (2.40).
+     *
+     * The interstitial posts with `Accept: application/json` and counts down on
+     * a non-2xx JSON reply, then fetches a new question. So the refusal has to
+     * reach it as JSON, and Laravel listeners have to hear why.
+     */
+    #[Test]
+    public function a_math_question_refuses_answers_past_max_attempts(): void
+    {
+        config(['firewall.challenge.provider_options' => ['max_attempts' => 2]]);
+
+        $reasons = [];
+        \Illuminate\Support\Facades\Event::listen(
+            \Kanopi\Firewall\Event\ChallengeFailed::class,
+            static function (\Kanopi\Firewall\Event\ChallengeFailed $event) use (&$reasons): void {
+                $reasons[] = $event->getReason();
+            }
+        );
+
+        $interstitial = $this->get('/gated');
+        $answer = $this->answerFrom($interstitial);
+        $wrong = (string) ((int) $answer + 100);
+
+        foreach ([$wrong, $wrong, $answer] as $attempt) {
+            $response = $this->postJson('/_firewall/challenge', $this->solutionPayload($interstitial, $attempt));
+
+            $response->assertStatus(403);
+            $this->assertArrayHasKey('challenge', (array) $response->json());
+            $this->assertNull($this->passCookie($response));
+        }
+
+        $this->assertSame(['invalid_solution', 'invalid_solution', 'too_many_attempts'], $reasons);
+    }
+
+    /**
      * The response that sets the pass cookie is kept out of every cache (2.34.1).
      *
      * A cached copy would hand one visitor's pass token to the next.

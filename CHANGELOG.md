@@ -5,6 +5,85 @@ All notable changes to `kanopi/firewall-laravel` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0](https://github.com/kanopi/firewall-laravel/releases/tag/v1.5.0) — 2026-12-11
+
+Support for kanopi/firewall 2.40. The pass cookie now follows
+`challenge.cookie_path` (2.40), so on Pantheon pages outside your challenge
+rules stay cached for visitors who passed one. 2.40 also makes the default
+`math` challenge single use and caps the answers one question takes.
+
+### Upgrading
+
+1. **On Pantheon, consider setting `challenge.cookie_path`** to where your
+   challenge rules are: `FIREWALL_CHALLENGE_COOKIE_PATH=/search`. Pantheon's
+   CDN keys its cache on the `STYXKEY_` pass cookie, so a pass sent with every
+   page misses the cache on every page until it expires. A pass earned on a
+   page outside the path is set for `/`, with a warning in the log. A
+   **published** `config/firewall.php` has no `cookie_path` line: add
+   `'cookie_path' => env('FIREWALL_CHALLENGE_COOKIE_PATH') ?: null,` to its
+   `challenge` section, or set the key in a `configs` file. Leave it unset and
+   nothing changes.
+2. **Update dashboards, alerts and queries that filter on `plugin_name` or the
+   metric `rule` label** (2.40). Rules from shipped presets are now named
+   after their file (`ai-crawlers`, `wordpress`, `malicious-requests`, …)
+   instead of `Url`, `VulnerabilityScore` and `RateLimit`. Rows already
+   written keep the old values, and a rule of yours named like one of those
+   now draws the duplicate-name warning.
+3. **Expect a `notice` status from `firewall:check --lint` and the library's
+   half of `firewall:doctor`** (2.40). It never changes the exit code. In
+   `--json`, a finding's `status` can be `notice` and the library's `summary`
+   gains a `notice` count, so a script that maps every status should handle
+   it. The first notice names challenge rules that a redirect rule will
+   pre-empt in a later release.
+4. **During a rolling deploy, a math interstitial rendered before the
+   upgrade is refused once** and shown again (2.40).
+
+These library changes also arrive with the new minimum:
+
+- **A math question is single use and takes three answers** (2.40). A
+  solved question cannot be posted again, and after `max_attempts` answers
+  (default 3, at most 20, under `challenge.provider_options`) the next is
+  refused unchecked. `ChallengeFailed::getReason()` is then
+  `too_many_attempts`, and the interstitial fetches a new question. Math now
+  writes a storage record per answer and per solve, each kept at most five
+  minutes; with `InMemoryStorage` the cap is per worker.
+- **On PostgreSQL, a replayed challenge solution no longer aborts the
+  host's open transaction** (2.39.1). On MySQL and MariaDB a deadlock on an
+  expired row is retried, and `SharedStorage` no longer records an offense
+  locally for every spent solution.
+
+### Changed
+
+- **Requires `kanopi/firewall` ^2.40** (was ^2.39) (#55). The cookie path
+  fix needs `ChallengeSolvedException::getCookiePath()` (2.40). The library's
+  PHP and Symfony ranges are unchanged.
+
+### Added
+
+- `challenge.cookie_path` in the shipped config, read from
+  `FIREWALL_CHALLENGE_COOKIE_PATH` (#54). Unset or empty, it is left out, so
+  a preset or the library's `/` applies.
+
+### Fixed
+
+- **`challenge.cookie_path` had no effect (#54).** `FirewallResponder` set
+  the pass cookie on `/` whatever the firewall decided. It now uses
+  `ChallengeSolvedException::getCookiePath()`: the configured path, or `/`
+  when the page being returned to is outside it.
+
+### Documentation
+
+- `config/firewall.php` and the README describe `cookie_path`, math's
+  `max_attempts`, the `too_many_attempts` reason and the `notice` status, and
+  the supported-versions section covers 1.5.0 (#57).
+
+### Tests
+
+- The challenge round trip checks the cookie path and its fallback to `/`, that
+  a solved math question cannot be posted again, and that `max_attempts`
+  refuses the right answer as JSON while a Laravel listener hears
+  `too_many_attempts` (#56).
+
 ## [1.4.0](https://github.com/kanopi/firewall-laravel/releases/tag/v1.4.0) — 2026-12-11
 
 Support for kanopi/firewall 2.39. The library's own block and lockdown pages
