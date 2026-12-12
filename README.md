@@ -221,7 +221,17 @@ and the provider to `altcha`:
 `FIREWALL_CHALLENGE_COOKIE=STYXKEY_fw_challenge_pass` still works, and a value
 set there, or in `config/firewall.php`, wins over the preset. Left unset, the
 preset's name is the one this package sets on the response and keeps out of
-`EncryptCookies`. `challenge.notice`
+`EncryptCookies`.
+
+Pantheon's CDN also keys its cache on a `STYXKEY_` cookie's value, so a pass
+sent with every page gives each visitor who solved a challenge their own copy
+of every page, and misses the cache until the pass expires. Since
+kanopi/firewall 2.40, **set `challenge.cookie_path` to where your challenge
+rules are** (`FIREWALL_CHALLENGE_COOKIE_PATH=/search`), and the browser sends
+the pass only to `/search` and the pages under it. A pass earned on a page
+outside the path is set for `/` instead, with a warning in the log, rather than
+challenging that visitor on every visit; if you see the warning, widen the path
+or narrow the rule. Left unset, the pass is sent everywhere, as before. `challenge.notice`
 (kanopi/firewall 2.35) puts a line of plain text above the challenge form, such
 as a contact address, for a visitor stuck in a loop like this. It is shown on
 the HTML page and returned as `challenge.notices` to JSON clients.
@@ -294,6 +304,10 @@ or a `configs` file can choose them. With nothing choosing, the library's
 defaults apply: `math` and `fw_challenge_pass`. **Prefer `altcha` to `math`.**
 Math prints its question in the page, so a script that reads the page passes
 it, and `firewall:check --lint` warns on every rule math answers (2.39).
+Since 2.40 a math question is single use and takes `max_attempts` answers
+(default 3, at most 20, under `challenge.provider_options`), then refuses the
+next, right or wrong; the interstitial fetches a new question when they run
+out.
 
 **Leave `global.path_source` at its default.** kanopi/firewall 2.34 added
 `path_source: script_name` for sites where the web server runs PHP files other
@@ -463,7 +477,10 @@ Event::listen(RequestBlocked::class, function (RequestBlocked $event) {
 
 All nine events — `RequestAllowed`, `RequestBlocked`, `RequestChallenged`,
 `ChallengeSolved`, `ChallengeFailed`, `RequestRedirected`, `RequestRecorded`,
-`RequestMarked` and `RequestTarpitted` — are read-only by design. Two consequences
+`RequestMarked` and `RequestTarpitted` — are read-only by design. `ChallengeFailed::getReason()` is `invalid_solution`,
+`solution_already_used`, `unknown_provider` or, since kanopi/firewall 2.40,
+`too_many_attempts`: the question had already taken all the answers it accepts,
+and this one was not checked. Two consequences
 are easy to build against by accident:
 
 - **Returning `false` from a listener does not halt anything.** Laravel treats a
@@ -688,7 +705,12 @@ php artisan firewall:doctor                  # fails the deploy if a rule cannot
 
 `firewall:doctor` is the one to gate on, and it is built for it: a **warning
 does not fail the command**, so a stale GeoIP database will not block a release,
-while a rule that cannot be constructed will. It reads the live environment
+while a rule that cannot be constructed will. Nor does a **notice** (kanopi/firewall
+2.40), which `firewall:check --lint` and the library's checks use for something
+that will behave differently after a later upgrade, such as a challenge rule
+that a redirect rule will start to pre-empt. A script reading `--json` should
+expect `notice` as a finding's `status` and a `notice` count in the library's
+`summary`. It reads the live environment
 rather than the config in the abstract — opening the storage file, reaching the
 database, building every rule.
 
@@ -1015,6 +1037,10 @@ Exact versions at 1.3.0: `laravel/framework` v12.69.3 and v13.34.0,
 same as 2.36's, so the supported cells are unchanged. Its 394 unit and feature
 tests pass on PHP 8.4.24 with `laravel/framework` v13.31.0 and
 `kanopi/firewall` 2.39.0; the matrix above has not been re-run for it yet.
+
+1.5.0 requires `kanopi/firewall` ^2.40, again with the same PHP and Symfony
+ranges. Its unit and feature tests pass on PHP 8.4.24 against
+`kanopi/firewall` 2.40.0; the matrix has not been re-run for it.
 
 ### Why not Laravel 10 or 11
 
